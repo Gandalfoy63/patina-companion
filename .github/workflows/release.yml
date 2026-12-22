@@ -1,0 +1,95 @@
+name: Release
+
+# Pushing a tag vX.Y.Z builds the Android app and attaches the APK to a draft
+# GitHub release. Publishing the draft stays a manual step.
+#
+# Android installs an update only when it is signed with the same key as the
+# installed app. Set the secrets ANDROID_KEYSTORE_BASE64 (the keystore file in
+# base64), ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS to sign with the
+# project's key. Without them, the APK is signed with a key made for this
+# build and thrown away, and its name ends in -test.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      NDK_VERSION: 28.2.13676358
+      BUILD_TOOLS_VERSION: 36.0.0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - name: Check the tag matches the workspace version
+        run: |
+          version=$(awk '/^\[workspace.package\]/ { inside = 1; next } /^\[/ { inside = 0 } inside && /^version = / { gsub(/"/, "", $3); print $3; exit }' Cargo.toml)
+          [[ "v$version" == "$GITHUB_REF_NAME" ]] || { echo "Tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install the Android NDK and build tools
+        run: |
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "build-tools;$BUILD_TOOLS_VERSION" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Install the toolchain from rust-toolchain.toml
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-linux-android armv7-linux-androideabi
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Android reads its version from the Tauri config, not from Cargo.toml.
+      - name: Build the APK
+        run: pnpm mobile:android:build --target aarch64 armv7 --config "{\"version\":\"${GITHUB_REF_NAME#v}\"}"
+      - name: Sign the APK
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          keystore="$RUNNER_TEMP/release.keystore"
+          suffix=""
+          umask 077
+          if [[ -n "$KEYSTORE_BASE64" ]]; then
+            base64 --decode <<<"$KEYSTORE_BASE64" > "$keystore"
+          else
+            suffix="-test"
+            KEY_ALIAS=test
+            KEYSTORE_PASSWORD=$(openssl rand -hex 24)
+            export KEYSTORE_PASSWORD
+            keytool -genkeypair -keystore "$keystore" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 4096 -validity 3650 -dname "CN=Patina Companion test build"
+          fi
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          unsigned=crates/mobile/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+          apk="$RUNNER_TEMP/Patina-Companion_${GITHUB_REF_NAME#v}${suffix}.apk"
+          "$tools/zipalign" -P 16 4 "$unsigned" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --out "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify "$apk"
+          rm -f "$keystore"
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APK: ${{ steps.sign.outputs.apk }}
+        run: |
+          notes="Patina Companion for Android 7 and later."
+          [[ "$APK" != *-test.apk ]] || notes+=" This test build is signed with a temporary key: uninstall it before installing the next version."
+          flags=(--draft --verify-tag --title "Patina Companion $GITHUB_REF_NAME" --notes "$notes")
+          [[ "$GITHUB_REF_NAME" != *-* ]] || flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" "$APK" "${flags[@]}"
