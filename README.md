@@ -1,3 +1,15 @@
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/Gandalfoy63/patina/main/brand/intro/full.gif" alt="Patina Companion" width="360">
+
+### Install games on your PCs from your phone.
+
+[![CI](https://img.shields.io/github/actions/workflow/status/Gandalfoy63/patina-companion/ci.yml?branch=main&label=checks&style=flat-square&labelColor=16202c)](https://github.com/Gandalfoy63/patina-companion/actions) [![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-63bdf5?style=flat-square&labelColor=16202c)](LICENSE)
+
+[Patina home](https://github.com/Gandalfoy63/patina) &nbsp;|&nbsp; [Launcher](https://github.com/Gandalfoy63/patina-launcher) &nbsp;|&nbsp; [Depot](https://github.com/Gandalfoy63/patina-depot) &nbsp;|&nbsp; [Companion](https://github.com/Gandalfoy63/patina-companion)
+
+</div>
+
 # Patina Companion
 
 The phone app of [Patina](https://github.com/Gandalfoy63/patina), Android first: browse your Depot and install its games on your own PCs. It needs a linked [Patina Depot](https://github.com/Gandalfoy63/patina-depot).
